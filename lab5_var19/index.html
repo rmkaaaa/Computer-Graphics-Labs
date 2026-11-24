@@ -1,0 +1,66 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Отсечение · ЛР 5</title>
+<style>*{box-sizing:border-box}body{margin:25px auto;padding:0 18px;max-width:1100px;font:16px system-ui;color:#192f3c;background:#fafaf8}h1{font-size:25px}button,select,input{font:inherit}button,select{padding:6px 11px}nav,section{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;align-items:center}nav button[aria-pressed=true]{background:#194759;color:white}canvas{display:block;background:white;width:100%;height:min(57vh,550px);border:1px solid #a9b4bc;touch-action:none}small{color:#374a54}output{display:block;margin-top:10px;font-variant-numeric:tabular-nums}[hidden]{display:none}button{cursor:pointer}</style>
+<h1>Отсечение отрезков и многоугольников</h1>
+<nav><button>Отрезки</button><button>Многоугольники</button><button>Производительность</button></nav>
+<section><select id="method"></select><select id="shape" hidden></select><label id="fileLabel">Открыть TXT <input id="file" type="file" accept=".txt"></label><button id="reset">Сбросить</button><button id="auto" hidden>Запустить движение</button></section>
+<canvas id="cv"></canvas><output id="status"></output><p><small id="help"></small></p>
+<script>
+const $=s=>document.querySelector(s), canvas=$('#cv'),ctx=canvas.getContext('2d'),statusText=$('#status');
+const shapes={
+'Выпуклый':[[[-6,-2],[0,-5],[6,0],[2,5],[-4,4]]],
+'Две части':[[[-5,-5],[5,-5],[5,4],[2,4],[2,-4],[-2,-4],[-2,4],[-5,4]]],
+'Дыра':[[[-6,-5],[6,-5],[6,5],[-6,5]],[[-2,-1],[2,-1],[2,1],[-2,1]]],
+'Самопересечение':[[[-5,-2],[5,2],[-5,2],[5,-2]]],
+'Через вершины':[[[-7,0],[0,7],[7,0],[0,-7]]]};
+const initial=[[-8,0,8,0],[-4,3,4,3],[4,3,4,3],[-7,0,0,7],[-3,-2,2,1],[6,-6,6,6],[0,-6,0,6]];
+let mode,box,lines,zoom,drag=null,running=false,busy=false,dirty=false,revision=0,last=0,frames=0,fps=0;
+function opts(el,names){el.replaceChildren(...names.map(s=>new Option(s,s)))}
+opts($('#shape'),Object.keys(shapes));
+function setup(m){
+ revision++; mode=m;box=m==='big'?[-50,-50,50,50]:[-4,-3,4,3];lines=structuredClone(initial);zoom=1;running=false;drag=null;fps=0;
+ $('#auto').textContent='Запустить движение';$('#auto').hidden=m!=='big';$('#fileLabel').hidden=m!=='lines';$('#shape').hidden=m!=='poly';$('#method').hidden=m==='big';
+ opts($('#method'),m==='lines'?['Сазерленд–Коэн','Лианг–Барски']:['Сазерленд–Ходжман','Уайлер–Атертон']);$('#shape').selectedIndex=0;
+ document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',m===['lines','poly','big'][i]));
+ $('#help').textContent=m==='big'?'500 000 отрезков. Перетащи окно или запусти движение. FPS учитывает передачу и вывод кадра.':'Серый — исходная фигура, синий — окно, зелёный — видимая часть. Тяни рамку или отрезок. Колесо меняет масштаб вида, Shift + колесо меняет размер окна или выбранного отрезка.';
+ requestDraw()}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>setup(['lines','poly','big'][i]));
+$('#reset').onclick=()=>setup(mode);$('#shape').onchange=()=>{$('#method').selectedIndex=$('#shape').selectedIndex?1:0;requestDraw()};$('#method').onchange=()=>{if(mode==='poly'&&!$('#method').selectedIndex)$('#shape').selectedIndex=0;requestDraw()};
+$('#auto').onclick=()=>{running=!running;last=performance.now();frames=0;fps=0;$('#auto').textContent=running?'Остановить':'Запустить движение';requestDraw()};
+function scale(){return Math.min(canvas.clientWidth/(mode==='big'?550:20),canvas.clientHeight/(mode==='big'?360:13))*zoom}
+function point(x,y){return [canvas.clientWidth/2+x*scale(),canvas.clientHeight/2-y*scale()]}
+function world(e){let r=canvas.getBoundingClientRect();return [(e.clientX-r.left-canvas.clientWidth/2)/scale(),(canvas.clientHeight/2-e.clientY+r.top)/scale()]}
+function path(points,close=false){if(!points.length)return;ctx.moveTo(...point(...points[0]));for(let p of points.slice(1))ctx.lineTo(...point(...p));if(close)ctx.closePath()}
+function drawLines(ls,color,width){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();for(let [x,y,u,v] of ls){path([[x,y],[u,v]]);if(Math.hypot(x-u,y-v)<1e-7){ctx.moveTo(...point(x,y));ctx.arc(...point(x,y),3,0,2*Math.PI)}}ctx.stroke()}
+function render(data,rings){
+ let w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio;
+ if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d)}ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
+ let step=Math.pow(10,Math.floor(Math.log10(90/scale())));if(step*scale()<36)step*=5;
+ ctx.font='11px system-ui';ctx.fillStyle='#526572';
+ for(let axis=0;axis<2;axis++){let max=(axis?h:w)/2/scale();for(let i=-Math.floor(max/step);i<=Math.floor(max/step);i++){let v=i*step;ctx.beginPath();ctx.strokeStyle=i?'#e4e8eb':'#88979f';ctx.lineWidth=1;let [x,y]=point(axis?0:v,axis?v:0);ctx.moveTo(axis?0:x,axis?y:0);ctx.lineTo(axis?w:x,axis?y:h);ctx.stroke();if(i||!axis)ctx.fillText(+v.toPrecision(4),x+3,y+13)}}
+ ctx.fillText('X',w-12,h/2-5);ctx.fillText('Y',w/2+5,12);
+ if(mode==='lines')drawLines(lines,'#879199',2);
+ if(mode==='poly'){ctx.beginPath();rings.forEach(r=>path(r,true));ctx.strokeStyle='#879199';ctx.lineWidth=2;ctx.stroke()}
+ let [l,b,r,t]=box;ctx.strokeStyle='#337bb5';ctx.lineWidth=2;ctx.strokeRect(...point(l,t),(r-l)*scale(),(t-b)*scale());
+ if(data.lines)drawLines(data.lines,'#138454',mode==='big'?1.4:4);
+ if(data.rings){ctx.beginPath();data.rings.forEach(q=>path(q,true));ctx.fillStyle='#229f5b44';ctx.fill('evenodd');ctx.strokeStyle='#138454';ctx.lineWidth=3;ctx.stroke()}
+}
+function requestDraw(){dirty=true;if(!busy)update()}
+async function update(){
+ if(busy)return;busy=true;dirty=false;let version=revision;
+ try{if(mode==='big'&&running){let k=performance.now()/2200,x=145*Math.cos(k),y=85*Math.sin(k);box=[x-50,y-50,x+50,y+50]}
+ let rings=shapes[$('#shape').value],payload={mode,box:[...box],lines,rings,method:$('#method').selectedIndex};
+ let res=await fetch('/clip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!res.ok)throw Error(await res.text());
+ let d=await res.json();if(version===revision){render(d,rings);
+ if(mode==='big'){let now=performance.now();frames++;if(running&&now-last>=1000){fps=1000*frames/(now-last);frames=0;last=now}
+ statusText.textContent='Видимых отрезков: '+d.lines.length+' / 500 000 · отсечение '+d.ms.toFixed(2)+' мс'+(running&&fps?' · '+fps.toFixed(1)+' FPS':'')}
+ else if(mode==='poly')statusText.textContent='Замкнутых контуров результата: '+d.rings.filter(q=>q.length>=3).length;
+ else statusText.textContent='Видимых: '+d.lines.length+' из '+lines.length+' · Умножения / деления: Коэн '+d.ops[0].join(' / ')+', Лианг '+d.ops[1].join(' / ')}}
+ catch(e){statusText.textContent=e.message;running=false}finally{busy=false;if(dirty||running)requestAnimationFrame(update)}}
+function hit(p){if(mode!=='lines')return -1;let best=8/scale(),index=-1;lines.forEach(([x,y,u,v],i)=>{let a=u-x,b=v-y,k=Math.max(0,Math.min(1,((p[0]-x)*a+(p[1]-y)*b)/(a*a+b*b||1)));let d=Math.hypot(x+k*a-p[0],y+k*b-p[1]);if(d<best){best=d;index=i}});return index}
+canvas.onpointerdown=e=>{if(running)return;let p=world(e);drag={p,i:e.altKey?-1:hit(p)};canvas.setPointerCapture(e.pointerId)};
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;let p=world(e),dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];let s=drag.i<0?box:lines[drag.i];s[0]+=dx;s[2]+=dx;s[1]+=dy;s[3]+=dy;drag.p=p;requestDraw()};
+canvas.onwheel=e=>{e.preventDefault();let f=e.deltaY<0?1.12:1/1.12;if(e.shiftKey){let i=hit(world(e)),s=i<0?box:lines[i],cx=(s[0]+s[2])/2,cy=(s[1]+s[3])/2;for(let j=0;j<4;j++){let c=j%2?cy:cx;s[j]=c+(s[j]-c)*f}}else zoom=Math.max(.1,Math.min(12,zoom*f));requestDraw()};
+$('#file').onchange=async e=>{try{let rows=(await e.target.files[0].text()).trim().split(/\r?\n/).map(s=>s.trim().split(/\s+/).map(Number));let n=rows[0][0];if(rows[0].length!==1||!Number.isInteger(n)||n<0||rows.length!==n+2||rows.slice(1).some(a=>a.length!==4||a.some(v=>!Number.isFinite(v)||Math.abs(v)>1e7)))throw Error('Проверь формат TXT по example.txt');let q=rows.pop();if(q[2]-q[0]<=1e-7||q[3]-q[1]<=1e-7)throw Error('Неверные границы окна');box=q;lines=rows.slice(1);requestDraw()}catch(err){statusText.textContent=err.message}e.target.value=''};
+window.onresize=requestDraw;setup('lines')
+</script></html>
