@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ЛР6 — трёхмерная графика</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:18px 22px 30px;max-width:1370px;background:#f1f5f8;color:#213545;font:15px system-ui}
+h1{font-size:25px;margin:0 0 14px}
+h2{font-size:15px;margin:0 0 7px}
+button,input,select{font:inherit}
+input,select,button{padding:5px 7px;border:1px solid #9faeb9;border-radius:4px;background:white;color:inherit}
+input[type=number]{width:74px}
+#seed{width:125px}
+button{cursor:pointer}
+button.primary{color:white;background:#235c78;border-color:#235c78}
+button:disabled, input:disabled, select:disabled{opacity:.5;cursor:default}
+.scene,.panel{background:white;border:1px solid #c9d5de;border-radius:7px;padding:11px}
+.bar,.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bar{margin-bottom:10px}
+.layout{display:grid;grid-template-columns: minmax(0,2fr) minmax(310px,1fr);gap:10px}
+.views{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+figure{margin:0}
+figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
+canvas{display:block;width:100%;border:1px solid #b5c6d1;background:#f9fbfd}
+#scene{touch-action:none;cursor:grab;height:clamp(270px,46vh,520px)}
+#scene:active{cursor:grabbing}
+.ortho{height:clamp(105px,19vh,200px)}
+.row{margin:7px 0}
+.controls section+section{border-top:1px solid #dae2e8;margin-top:11px;padding-top:10px}
+small,.hint{color:#496173;font-size:12px}
+#summary,#meshInfo,#camInfo{margin:5px 0;font-variant-numeric:tabular-nums}
+#matrix{width:100%;border-collapse:collapse;font:13px ui-monospace,monospace;text-align:right}
+#matrix td{width:25%;border:1px solid #cad7e0;padding:4px}
+#error{display:block;color:#9e2626;font-size:13px;min-height:18px}
+#camInfo{min-height:18px}
+@media(max-width:850px){.layout{grid-template-columns:1fr}body{padding:12px}}
+</style>
+<h1>ЛР6. Трёхмерные преобразования и проекции</h1>
+<div class="bar">
+ <label>Модель <select id="model"><option value="gear">Деталь по Seed</option><option value="letter">Буква «С»</option></select></label>
+ <label>Seed <input id="seed" type="number" step="1" value="19"></label>
+ <label>Слоёв по Z <select id="layers"><option>1</option><option>4</option><option selected>8</option><option>16</option></select></label>
+ <button id="generate" class="primary">Сгенерировать</button>
+ <label>Вид <select id="view"><option value="solid">Поверхность</option><option value="wire">Каркас</option></select></label>
+ <label><input id="cull" type="checkbox" checked> Отсекать нелицевые грани</label>
+</div>
+<main class="layout">
+ <section class="scene">
+  <figure><figcaption>Перспектива</figcaption><canvas id="scene" aria-label="Перспективная проекция"></canvas></figure>
+  <div id="camInfo" class="hint">Расчёт кадра…</div>
+  <div class="views">
+   <figure><figcaption>Oxy</figcaption><canvas class="ortho" aria-label="Проекция Oxy"></canvas></figure>
+   <figure><figcaption>Oxz</figcaption><canvas class="ortho" aria-label="Проекция Oxz"></canvas></figure>
+   <figure><figcaption>Oyz</figcaption><canvas class="ortho" aria-label="Проекция Oyz"></canvas></figure>
+  </div>
+ </section>
+ <div class="controls panel">
+  <section>
+   <h2>Преобразования модели</h2>
+   <div class="row"><span id="shift"></span><button data-op="translation">Перенос</button></div>
+   <div class="row"><span id="scale"></span><button data-op="scaling">Масштаб</button></div>
+   <div class="row">
+    <label>Угол ° <input id="angle" type="number" value="35"></label>
+    <button data-op="x">Ox</button><button data-op="y">Oy</button><button data-op="z">Oz</button>
+   </div>
+   <div class="row"><span id="p1"></span></div>
+   <div class="row"><span id="p2"></span></div>
+   <div class="row"><button data-op="axis">Поворот вокруг P₁P₂</button><button data-op="reset">Сброс преобразований</button></div>
+   <div id="error" role="status"></div>
+  </section>
+  <section>
+   <h2>Матрица моделирования M</h2>
+   <table id="matrix" aria-label="Матрица моделирования"></table>
+   <div class="hint">Новая операция применяется в мировых координатах.</div>
+  </section>
+  <section>
+   <h2>Камера и освещение</h2>
+   <div class="row"><label>FOV ° <input id="fov" type="number" min="20" max="90" value="38"></label><button id="resetCam">Сброс камеры</button></div>
+   <div class="row"><span id="light"></span></div>
+   <div class="hint">Потяни 3D-вид для облёта, прокрути для приближения. Пунктир показывает ось P₁P₂.</div>
+  </section>
+  <section>
+   <h2>Проверка сетки</h2>
+   <div id="meshInfo" role="status">Расчёт…</div>
+   <div id="summary" class="hint"></div>
+  </section>
+ </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const scene = $('scene'), orthos = [...document.querySelectorAll('.ortho')];
+const axisColors = ['#af403a','#197352','#285eaa'];
+const letters = ['X','Y','Z'];
+const worldAxes = [[0,1],[0,2],[1,2]];
+let matrix = unitMatrix(), model = 'gear', seed = 19, layers = 8;
+let yaw = 25, pitch = 23, zoom = 1, drag = null;
+let dirty = false, busy = false, pending = null, lastData = null;
+
+function unitMatrix(){
+ return Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>Number(i===j)));
+}
+function fields(id,name,values){
+ $(id).append(name+' ');
+ values.forEach((v,i)=>{
+  const input = document.createElement('input');
+  input.type='number'; input.step='any'; input.value=v;
+  input.setAttribute('aria-label',name+' '+letters[i]);
+  $(id).append(input,' ');
+ });
+ $(id).onchange=request;
+}
+fields('shift','Δ', [30,0,0]); fields('scale','S', [1.2,1,1]);
+fields('p1','P₁', [-38,-100,-15]); fields('p2','P₂', [-38,100,95]);
+fields('light','Свет', [-130,150,230]);
+function vector(id){
+ return [...$(id).querySelectorAll('input')].map(e=>{
+  if(e.value==='')throw Error('Заполни все координаты');
+  return e.valueAsNumber;
+ });
+}
+function size(canvas){
+ return [Math.max(32,Math.min(960,canvas.clientWidth)),Math.max(32,Math.min(640,canvas.clientHeight))];
+}
+function context(canvas,w,h){
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ const ctx=canvas.getContext('2d');ctx.clearRect(0,0,w,h);return ctx;
+}
+function line(ctx,xy,color,width=1,dash=[]){
+ if(xy.length!==2)return;
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.beginPath();
+ ctx.moveTo(...xy[0]);ctx.lineTo(...xy[1]);ctx.stroke();ctx.setLineDash([]);
+}
+function orthographic(canvas,points,edges,axes){
+ const [w,h]=size(canvas),ctx=context(canvas,w,h);
+ const low=axes.map((_,i)=>Math.min(0,...points.map(p=>p[i])));
+ const high=axes.map((_,i)=>Math.max(0,...points.map(p=>p[i])));
+ const range=high.map((x,i)=>x-low[i]);
+ const k=Math.min((w-34)/Math.max(1,range[0]),(h-34)/Math.max(1,range[1]));
+ const center=high.map((x,i)=>(x+low[i])/2);
+ const screen=(x,y)=>[w/2+(x-center[0])*k,h/2-(y-center[1])*k];
+ const order=10**Math.floor(Math.log10(30/k));
+ const step=[1,2,5,10].map(v=>v*order).find(v=>v*k>=25);
+ const [x0,y0]=screen(0,0);
+ ctx.font='10px system-ui';
+ for(let i=0;i<2;i++){
+  const half=(i?h:w)/2/k;
+  for(let n=Math.ceil((center[i]-half)/step);n<=Math.floor((center[i]+half)/step);n++){
+   const t=n*step;
+   const [x,y]=i?screen(0,t):screen(t,0);
+   line(ctx,i?[[0,y],[w,y]]:[[x,0],[x,h]],'#e0e8ee');
+  }
+ }
+ line(ctx,[[0,y0],[w,y0]],axisColors[axes[0]],1.3);
+ line(ctx,[[x0,0],[x0,h]],axisColors[axes[1]],1.3);
+ ctx.fillStyle=axisColors[axes[0]];ctx.fillText(letters[axes[0]],w-13,Math.min(h-4,y0+12));
+ ctx.fillStyle=axisColors[axes[1]];ctx.fillText(letters[axes[1]],Math.min(w-14,x0+4),13);
+ ctx.fillStyle='#496173';ctx.fillText('Шаг '+Number(step.toPrecision(3)),6,h-6);
+ const points2d=points.map(p=>screen(...p));
+ ctx.beginPath();ctx.strokeStyle='#285b75';ctx.lineWidth=edges.length>300?.8:1.35;
+ for(const [a,b] of edges){ctx.moveTo(...points2d[a]);ctx.lineTo(...points2d[b])}
+ ctx.stroke();
+}
+async function display(data,w,h,cameraMs){
+ let img=null;
+ if(data.image){
+  img=new Image();
+  img.src='data:image/png;base64,'+data.image;
+  await img.decode();
+ }
+ const ctx=context(scene,w,h);
+ if(img)ctx.drawImage(img,0,0);
+ if(data.lines){
+  ctx.strokeStyle='#285b75';ctx.lineWidth=1.1;ctx.beginPath();
+  data.lines.forEach(points=>{if(points.length){ctx.moveTo(...points[0]);ctx.lineTo(...points[1])}});
+  ctx.stroke();
+ }
+ data.axis.forEach((points,i)=>{
+  line(ctx,points,axisColors[i],1.6);
+  if(points.length){
+   ctx.font='bold 14px system-ui';ctx.fillStyle=axisColors[i];
+   ctx.fillText(letters[i],points[1][0]+3,points[1][1]-3);
+  }
+ });
+ line(ctx,data.rotation_axis,'#8e3d97',2,[6,4]);
+ if(!lastData || lastData.views.length!==data.views.length || !sameGeometry(lastData,data)){
+  orthos.forEach((c,i)=>orthographic(c,data.views[i],data.edges,worldAxes[i]));
+ }
+ lastData=data;
+ $('matrix').replaceChildren(...matrix.map(row=>{
+  const tr=document.createElement('tr');
+  row.forEach(x=>{const td=document.createElement('td');td.textContent=format(x,5);tr.append(td)});
+  return tr;
+ }));
+ const {v,e,f,euler,closed}=data.topology, p=data.params;
+ const expect=p.n?0:2;
+ $('meshInfo').textContent='V = '+v+', E = '+e+', F = '+f+'. V − E + F = '+euler+' · '+(closed&&euler===expect?'OK':'Ошибка');
+ const details=p.n?'Зубья: '+p.n+'. Углы отверстия: '+p.m+'. H = '+format(p.height,2)+
+  '. Закрутка '+format(p.twist,2)+'°. Сужение '+format(p.taper,3)+
+  '. Rнар = '+format(p.rout,2)+', Rвн = '+format(p.rin,2)+', r отв = '+format(p.hole,2)+
+  '. Сдвиг отверстия ('+p.offset.map(x=>format(x,2)).join(', ')+'). ':'';
+ $('summary').textContent=details+'Средняя точка ('+data.center.map(x=>format(x,2)).join(', ')+
+  '). Площадь '+format(data.area,2)+' ед.².';
+ $('camInfo').textContent=(img?'Z-буфер и освещение · граней после отсечения '+data.drawn:'Каркас')+
+  ' · расчёт '+format(data.ms,1)+' мс · запрос '+format(cameraMs,1)+' мс';
+}
+function sameGeometry(a,b){
+ return a.modelKey===b.modelKey && matrix.every((row,i)=>row.every((x,j)=>x===a.matrix[i][j]));
+}
+function format(n,d){return Number(n.toFixed(d)).toString()}
+function request(){
+ dirty=true;
+ if(!busy)update();
+}
+async function update(){
+ if(!dirty||busy)return;
+ dirty=false;busy=true;
+ const operation=pending;pending=null;
+ try{
+  const [w,h]=size(scene);
+  $('error').textContent='';
+  const body={matrix,op:operation,model,seed,layers,
+   p1:vector('p1'),p2:vector('p2'),light:vector('light'),
+   camera:[yaw,pitch,zoom,$('fov').valueAsNumber],size:[w,h],
+   wire:$('view').value==='wire',cull:$('cull').checked};
+  if(operation==='translation')body.shift=vector('shift');
+  if(operation==='scaling')body.scale=vector('scale');
+  if(['x','y','z','axis'].includes(operation))body.angle=$('angle').valueAsNumber;
+  const start=performance.now();
+  const response=await fetch('/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw Error(await response.text());
+  const data=await response.json();
+  matrix=data.matrix;
+  data.modelKey=[body.model,body.seed,body.layers].join(':');
+  await display(data,w,h,performance.now()-start);
+ }catch(e){$('error').textContent=e.message}
+ finally{busy=false;if(dirty)requestAnimationFrame(update)}
+}
+function chooseModel(){
+ const isLetter=$('model').value==='letter';
+ for(const id of ['seed','layers','generate'])$(id).disabled=isLetter;
+ model=$('model').value;
+ if(isLetter)$('view').value='wire';
+ else $('view').value='solid';
+ pending='reset';request();
+}
+$('model').onchange=chooseModel;
+$('generate').onclick=()=>{
+ const next=$('seed').valueAsNumber;
+ if(!Number.isSafeInteger(next)){
+  $('error').textContent='Введи целый Seed';return;
+ }
+ seed=next;layers=Number($('layers').value);pending='reset';request();
+};
+$('layers').onchange=()=>{
+ layers=Number($('layers').value);request();
+};
+$('view').onchange=$('cull').onchange=$('fov').onchange=request;
+document.querySelectorAll('[data-op]').forEach(button=>button.onclick=()=>{
+ pending=button.dataset.op;request();
+});
+$('resetCam').onclick=()=>{yaw=25;pitch=23;zoom=1;$('fov').value=38;request()};
+scene.onpointerdown=e=>{
+ if(e.button!==0)return;
+ drag=[e.clientX,e.clientY];scene.setPointerCapture(e.pointerId);
+};
+scene.onpointerup=scene.onpointercancel=()=>drag=null;
+scene.onpointermove=e=>{
+ if(!drag)return;
+ yaw=(yaw+(e.clientX-drag[0])*.65)%360;
+ pitch=Math.max(-89,Math.min(89,pitch+(e.clientY-drag[1])*.65));
+ drag=[e.clientX,e.clientY];request();
+};
+scene.onwheel=e=>{
+ e.preventDefault();
+ zoom=Math.min(4,Math.max(.2,zoom*(e.deltaY<0?.91:1.1)));
+ request();
+};
+window.onresize=()=>{
+ lastData=null;request();
+};
+request();
+</script>
+</html>
